@@ -68,6 +68,7 @@ def main():
     parser.add_argument("input_mp4", help="Path to the input MP4 file")
     parser.add_argument(
         "language",
+        type=str.upper,
         choices=["SE", "EN"],
         help="Transcription language: SE (Swedish) or EN (English)",
     )
@@ -79,7 +80,8 @@ def main():
     hf_token = os.environ.get("HF_TOKEN")
     if not hf_token:
         print("Error: environment variable HF_TOKEN is not set.")
-        print("Set it with: export HF_TOKEN=your_huggingface_token")
+        print("Set it with (PowerShell): $env:HF_TOKEN = \"your_huggingface_token\"")
+        print("        or (bash):       export HF_TOKEN=your_huggingface_token")
         sys.exit(1)
 
     if not os.path.isfile(input_mp4):
@@ -96,39 +98,34 @@ def main():
     print(f"[1/4] Converting '{input_mp4}' to WAV...")
     subprocess.run(["ffmpeg", "-i", input_mp4, wav_file], check=True)
 
-    # Steps 2-4: Activate conda env and run whisperx in a single shell session
+    # Steps 2-4: Run whisperx inside the 'whisperx' conda environment.
+    # 'conda run' works the same on Windows and Linux, and passing arguments
+    # as a list keeps paths with spaces intact.
+    whisperx_cmd = [
+        "conda", "run", "--no-capture-output", "-n", "whisperx",
+        "whisperx", wav_file,
+        "--model", "large",
+        "--task", "transcribe",
+        "--hf_token", hf_token,
+    ]
     if language == "SE":
-        whisperx_cmd = (
-            f"whisperx {wav_file}"
-            f" --model large"
-            f" --task transcribe"
-            f" --hf_token {hf_token}"
-            f" --language sv"
-            f" --align_model KBLab/wav2vec2-large-voxrex-swedish"
-            f" --output_format vtt"
-            f" --compute_type float32"
-            f" --diarize"
-            f" --output_dir {input_dir}"
-        )
+        whisperx_cmd += [
+            "--language", "sv",
+            "--align_model", "KBLab/wav2vec2-large-voxrex-swedish",
+        ]
     else:
-        whisperx_cmd = (
-            f"whisperx {wav_file}"
-            f" --model large"
-            f" --task transcribe"
-            f" --hf_token {hf_token}"
-            f" --language en"
-            f" --output_format vtt"
-            f" --compute_type float32"
-            f" --diarize"
-            f" --output_dir {input_dir}"
-        )
+        whisperx_cmd += ["--language", "en"]
+    whisperx_cmd += [
+        "--output_format", "vtt",
+        "--compute_type", "float32",
+        "--diarize",
+        "--output_dir", input_dir,
+    ]
 
-    # conda activate requires sourcing conda.sh first, then running in the same shell
-    shell_cmd = f"conda activate whisperx && {whisperx_cmd}"
-
-    print(f"[2/4] Activating conda environment 'whisperx'...")
+    print(f"[2/4] Using conda environment 'whisperx'...")
     print(f"[3/4] Running whisperx ({language})... This may take a long time.")
-    subprocess.run(["bash", "-c", shell_cmd], check=True)
+    # shell=True on Windows so that 'conda' (a .bat/.exe wrapper) is found on PATH
+    subprocess.run(whisperx_cmd, check=True, shell=(os.name == "nt"))
 
     # Step 5: Convert VTT to DOCX
     if not os.path.isfile(vtt_file):
